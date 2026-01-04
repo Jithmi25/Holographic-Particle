@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Interactive Hand-Controlled Particles</title>
+    <style>
+        :root {
+            --glass-bg: rgba(20, 20, 20, 0.6);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --accent: #00e5ff;
+        }
+
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #050505; 
+            font-family: 'Inter', system-ui, sans-serif;
+            color: white;
+        }
+
+        canvas { 
+            display: block; 
+            width: 100vw; 
+            height: 100vh; 
+        }
+
+        /* Video hidden, used for processing */
+        #video-input { 
+            position: absolute; 
+            transform: scaleX(-1); 
+            opacity: 0; 
+            pointer-events: none; 
+            width: 1px; height: 1px;
+        }
+
+        /* UI Panel */
+        #ui-panel {
+            position: absolute;
+            top: 20px;
+            right: -320px;
+            width: 280px;
+            padding: 20px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 16px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+            z-index: 10;
+            transition: right 0.3s ease;
+        }
+        #ui-panel.visible { right: 20px; }
+
+        h2 { margin: 0 0 15px 0; font-size: 1.1rem; letter-spacing: 0.5px; font-weight: 600; }
+        
+        .control-group { margin-bottom: 20px; }
+        label { display: block; font-size: 0.8rem; color: #aaa; margin-bottom: 8px; }
+
+        /* Toggle Button */
+        #toggle-panel {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            width: 50px;
+            height: 50px;
+            background: var(--glass-bg);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--glass-border);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            z-index: 11;
+            transition: all 0.3s ease;
+        }
+        #toggle-panel:hover { background: rgba(255,255,255,0.15); }
+        #ui-panel.visible ~ #toggle-panel { right: 320px; }
+
+        /* Color Picker */
+        input[type="color"] {
+            width: 100%;
+            height: 40px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            background: transparent;
+        }
+
+        /* Shape Buttons */
+        .shape-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        button {
+            background: rgba(255,255,255,0.05);
+            border: 1px solid var(--glass-border);
+            color: white;
+            padding: 10px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-size: 0.85rem;
+        }
+
+        button:hover { background: rgba(255,255,255,0.15); }
+        button.active {
+            background: var(--accent);
+            color: #000;
+            border-color: var(--accent);
+            font-weight: bold;
+        }
+
+        /* Status & Loading */
+        #status {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            font-size: 0.9rem;
+            color: #888;
+            pointer-events: none;
+        }
+
+        .loading-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            transition: opacity 0.5s;
+        }
+        .loader {
+            width: 40px; height: 40px;
+            border: 3px solid rgba(255,255,255,0.3);
+            border-top-color: var(--accent);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+    </style>
+</head>
+<body>
+
+    <!-- Loading Screen -->
+    <div id="loader" class="loading-overlay">
+        <div style="text-align:center">
+            <div class="loader"></div>
+            <p style="margin-top:15px; color:#666;">Initializing Vision Engine...</p>
+        </div>
+    </div>
+
+    <!-- Hidden Video for MediaPipe -->
+    <video id="video-input"></video>
+
+    <!-- Toggle Button -->
+    <button id="toggle-panel" title="Toggle Controls">⚙️</button>
+
+    <!-- UI Panel -->
+    <div id="ui-panel">
+        <h2>Particle Control</h2>
+        
+        <div class="control-group">
+            <label>Particle Color</label>
+            <input type="color" id="color-picker" value="#17495E">
+        </div>
+
+        <div class="control-group">
+            <label>Select Shape</label>
+            <div class="shape-grid">
+                <button class="shape-btn active" data-shape="sphere">Sphere</button>
+                <button class="shape-btn" data-shape="heart">Heart</button>
+                <button class="shape-btn" data-shape="flower">Lotus</button>
+                <button class="shape-btn" data-shape="saturn">Saturn</button>
+                <button class="shape-btn" data-shape="buddha">Zen Figure</button>
+                <button class="shape-btn" data-shape="fireworks">Fireworks</button>
+            </div>
+        </div>
+
+        <div style="font-size: 0.75rem; color: #666; line-height: 1.5;">
+            <strong>Gestures:</strong><br>
+            👐 Open Hands: Expand particles<br>
+            ✊ Closed Fists: Compress/Implode<br>
+            ☝️ Point Up: Lift particles<br>
+            👇 Point Down: Drop particles<br>
+            👈👉 Swipe: Rotate view<br>
+            🖐️ Wave: Randomize motion<br>
+            🙌 Both Hands Wide Apart: Fill Screen
+        </div>
+    </div>
+
+    <div id="status">Waiting for camera...</div>
+
+    <!-- Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <script>
+        /**
+         * CONFIGURATION
+         */
+        const CONFIG = {
+            particleCount: 25000,
+            baseColor: new THREE.Color('#17495E'),
+            particleSize: 0.15,
+            transitionSpeed: 0.02
+        };
+
+        let scene, camera, renderer, particles, geometry, material;
+        let clock = new THREE.Clock();
+        
+        // State
+        let currentShape = 'sphere';
+        let handExpansion = 0; // 0 to 1
+        let handTension = 0;   // 0 to 1
+        let handLift = 0;      // -1 (down) to 1 (up)
+        let handSwipe = 0;     // -1 (left) to 1 (right)
+        let handWave = 0;      // 0 to 1 (wave intensity)
+        let handFullscreen = 0; // 0 to 1 (fullscreen spread)
+        
+        // Morphing attributes
+        const positions = [];
+        const targetPositions = [];
+
+        /**
+         * 1. THREE.JS SETUP & SHADERS
+         */
+        
+        // Vertex Shader: Handles morphing and hand interaction on GPU
+        const vertexShader = `
+            uniform float uTime;
+            uniform float uMix;
+            uniform float uExpansion;
+            uniform float uTension;
+            uniform float uLift;
+            uniform float uSwipe;
+            uniform float uWave;
+            uniform float uFullscreen;
+            uniform float uSize;
+            
+            attribute vec3 targetPosition;
+            attribute float aRandom;
+            
+            varying float vAlpha;
+            varying float vDist;
+
+            // Simple noise function
+            float noise(vec3 p) {
+                return fract(sin(dot(p, vec3(12.9898, 78.233, 45.5432))) * 43758.5453);
+            }
+
+            void main() {
+                // 1. Morphing Logic
+                vec3 pos = mix(position, targetPosition, uMix);
+
+                // 2. Base movement (breathing)
+                float breath = sin(uTime * 0.5 + pos.y * 0.5) * 0.5;
+                pos += normal * breath * 0.1;
+
+                // 3. Hand Interaction: Expansion (Explosion)
+                vec3 dir = normalize(pos);
+                float dist = length(pos);
+                pos += dir * uExpansion * 15.0 * (1.0 + aRandom);
+
+                // 4. Hand Interaction: Tension (Implosion/Gravity)
+                if (uTension > 0.1) {
+                    float jitter = sin(uTime * 20.0 + aRandom * 100.0) * uTension * 0.5;
+                    pos = mix(pos, vec3(0.0), uTension * 0.8);
+                    pos += vec3(jitter);
+                }
+
+                // 5. New Gesture: Lift (Point Up/Down)
+                pos.y += uLift * 10.0 * (0.5 + aRandom);
+
+                // 6. New Gesture: Swipe (Horizontal Motion)
+                pos.x += uSwipe * 8.0 * (0.5 + aRandom);
+
+                // 7. New Gesture: Wave (Randomize Motion)
+                if (uWave > 0.1) {
+                    float waveX = sin(uTime * 5.0 + aRandom * 20.0) * uWave * 2.0;
+                    float waveY = cos(uTime * 7.0 + aRandom * 15.0) * uWave * 2.0;
+                    float waveZ = sin(uTime * 6.0 + aRandom * 18.0) * uWave * 2.0;
+                    pos += vec3(waveX, waveY, waveZ);
+                }
+
+                // 8. New Gesture: Fullscreen (Spread to fill entire view)
+                if (uFullscreen > 0.1) {
+                    // Map particles to screen-space coordinates
+                    pos.x *= (1.0 + uFullscreen * 3.0);
+                    pos.y *= (1.0 + uFullscreen * 2.5);
+                    pos.z *= (1.0 + uFullscreen * 1.5);
+                }
+
+                vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+                gl_Position = projectionMatrix * mvPosition;
+
+                // Size attenuation
+                gl_PointSize = uSize * (300.0 / -mvPosition.z);
+
+                // Pass data to fragment
+                vAlpha = 1.0 - (uExpansion * 0.8); // Fade out when expanding
+                vDist = dist;
+            }
+        `;
+
+        // Fragment Shader: Draws the particle
+        const fragmentShader = `
+            uniform vec3 uColor;
+            varying float vAlpha;
+            
+            void main() {
+                // Circle shape
+                vec2 coord = gl_PointCoord - vec2(0.5);
+                float dist = length(coord);
+                if (dist > 0.5) discard;
+
+                // Glow center
+                float strength = 1.0 - (dist * 2.0);
+                strength = pow(strength, 1.5);
+
+                gl_FragColor = vec4(uColor, strength * vAlpha);
+            }
+        `;
+
+        function initThree() {
+            scene = new THREE.Scene();
+            // Fog for depth
+            scene.fog = new THREE.FogExp2(0x050505, 0.03);
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.z = 30;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            createParticles();
+            
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        function createParticles() {
+            geometry = new THREE.BufferGeometry();
+            
+            const initialPos = generateShapeData('sphere');
+            
+            const posArray = new Float32Array(CONFIG.particleCount * 3);
+            const targetArray = new Float32Array(CONFIG.particleCount * 3);
+            const randomArray = new Float32Array(CONFIG.particleCount);
+
+            for(let i=0; i<CONFIG.particleCount; i++) {
+                posArray[i*3] = initialPos[i*3];
+                posArray[i*3+1] = initialPos[i*3+1];
+                posArray[i*3+2] = initialPos[i*3+2];
+                
+                // Initialize target as same
+                targetArray[i*3] = initialPos[i*3];
+                targetArray[i*3+1] = initialPos[i*3+1];
+                targetArray[i*3+2] = initialPos[i*3+2];
+
+                randomArray[i] = Math.random();
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
+            geometry.setAttribute('targetPosition', new THREE.BufferAttribute(targetArray, 3));
+            geometry.setAttribute('aRandom', new THREE.BufferAttribute(randomArray, 1));
+
+            material = new THREE.ShaderMaterial({
+                uniforms: {
+                    uTime: { value: 0 },
+                    uMix: { value: 0 },
+                    uColor: { value: CONFIG.baseColor },
+                    uExpansion: { value: 0 },
+                    uTension: { value: 0 },
+                    uLift: { value: 0 },
+                    uSwipe: { value: 0 },
+                    uWave: { value: 0 },
+                    uFullscreen: { value: 0 },
+                    uSize: { value: CONFIG.particleSize * window.innerHeight * 0.005 } // Responsive size
+                },
+                vertexShader: vertexShader,
+                fragmentShader: fragmentShader,
+                transparent: true,
+                depthWrite: false,
+                blending: THREE.AdditiveBlending
+            });
+
+            particles = new THREE.Points(geometry, material);
+            scene.add(particles);
+        }
+
+        /**
+         * 2. SHAPE GENERATION MATHEMATICS
+         */
+        function generateShapeData(type) {
+            const data = new Float32Array(CONFIG.particleCount * 3);
+            
+            for (let i = 0; i < CONFIG.particleCount; i++) {
+                let x, y, z;
+                const idx = i * 3;
+
+                // Normalized randoms
+                const u = Math.random();
+                const v = Math.random();
+                const theta = 2 * Math.PI * u;
+                const phi = Math.acos(2 * v - 1);
+
+                if (type === 'sphere' || type === 'fireworks') {
+                    const r = 8 + (type === 'fireworks' ? Math.random() * 4 : 0);
+                    x = r * Math.sin(phi) * Math.cos(theta);
+                    y = r * Math.sin(phi) * Math.sin(theta);
+                    z = r * Math.cos(phi);
+                } 
+                else if (type === 'heart') {
+                    // 3D Heart formula
+                    const t = Math.PI * (Math.random() - 0.5) * 2; // -PI to PI
+                    const p = Math.PI * Math.random(); // 0 to PI
+                    // Variation of heart equation
+                    x = 16 * Math.pow(Math.sin(p), 3) * Math.sin(t);
+                    y = 13 * Math.cos(p) - 5 * Math.cos(2*p) - 2 * Math.cos(3*p) - Math.cos(4*p);
+                    z = 4 * Math.pow(Math.sin(p), 3) * Math.cos(t);
+                    
+                    // Scale down
+                    x *= 0.6; y *= 0.6; z *= 0.6;
+                }
+                else if (type === 'flower') {
+                    // Spherical Rose / Lotus
+                    const k = 5; // Petals
+                    const r = 8 * Math.sin(k * u * Math.PI) + 2;
+                    x = r * Math.cos(theta) * Math.sin(phi);
+                    y = r * Math.cos(phi) * 1.5; // Stretch Y
+                    z = r * Math.sin(theta) * Math.sin(phi);
+                }
+                else if (type === 'saturn') {
+                    if (i < CONFIG.particleCount * 0.7) {
+                        // Planet Body
+                        const r = 6;
+                        x = r * Math.sin(phi) * Math.cos(theta);
+                        y = r * Math.sin(phi) * Math.sin(theta);
+                        z = r * Math.cos(phi);
+                    } else {
+                        // Rings
+                        const angle = Math.random() * Math.PI * 2;
+                        const dist = 9 + Math.random() * 6;
+                        x = Math.cos(angle) * dist;
+                        z = Math.sin(angle) * dist;
+                        y = (Math.random() - 0.5) * 0.5; // Thin disk
+                        
+                        // Tilt ring
+                        const tilt = 0.4;
+                        const yt = y * Math.cos(tilt) - z * Math.sin(tilt);
+                        const zt = y * Math.sin(tilt) + z * Math.cos(tilt);
+                        y = yt; z = zt;
+                    }
+                }
+                else if (type === 'buddha') {
+                    // Procedural "Zen Figure" (Head, Body, Legs)
+                    const segment = Math.random();
+                    if (segment < 0.2) {
+                        // Head
+                        const r = 2.5;
+                        x = r * Math.sin(phi) * Math.cos(theta);
+                        y = r * Math.sin(phi) * Math.sin(theta) + 6.5; // Offset Y
+                        z = r * Math.cos(phi);
+                    } else if (segment < 0.6) {
+                        // Torso (Ovoid)
+                        const r = 4.5;
+                        x = r * Math.sin(phi) * Math.cos(theta) * 0.9;
+                        y = r * Math.sin(phi) * Math.sin(theta) * 1.2 + 1.0;
+                        z = r * Math.cos(phi) * 0.8;
+                    } else {
+                        // Crossed Legs (Base)
+                        const r = 6.0;
+                        const r2 = 2.0; // Torus thickness
+                        const angle = u * Math.PI * 2;
+                        // Approximate a flat torus base
+                        x = (r + r2 * Math.cos(v * 2 * Math.PI)) * Math.cos(angle);
+                        y = r2 * Math.sin(v * 2 * Math.PI) - 3.5;
+                        z = (r + r2 * Math.cos(v * 2 * Math.PI)) * Math.sin(angle);
+                        // Flatten z slightly
+                        z *= 0.6;
+                    }
+                }
+
+                data[idx] = x;
+                data[idx+1] = y;
+                data[idx+2] = z;
+            }
+            return data;
+        }
+
+        function updateShape(type) {
+            if (type === currentShape) return;
+            currentShape = type;
+            
+            // Generate new positions
+            const newData = generateShapeData(type);
+            
+            // In a real buffer morph, we swap position to targetPosition, 
+            // but here we just update targetPosition buffer attribute 
+            // and let the shader interpolate uMix from 0 to 1
+            
+            const targetAttr = geometry.attributes.targetPosition;
+            const currentAttr = geometry.attributes.position;
+            
+            // 1. Snapshot current visual state into "position"
+            // (Strictly speaking we should lock current interpolated state, 
+            // but for simplicity we reset uMix and set 'position' to where we are)
+            
+            // Actually, simplest way for smooth transition:
+            // 1. Copy 'targetPosition' (which is now the fully formed OLD shape) to 'position'
+            // 2. Load NEW shape into 'targetPosition'
+            // 3. Reset uMix to 0
+            
+            if (material.uniforms.uMix.value >= 0.95) {
+                currentAttr.array.set(targetAttr.array); // Move old target to current start
+            } else {
+                // If interrupted mid-transition, visual jump might occur, 
+                // typically we'd calculate current interpolated pos on CPU.
+                // For this demo, we assume fast transitions.
+                currentAttr.array.set(targetAttr.array); 
+            }
+            currentAttr.needsUpdate = true;
+            
+            targetAttr.array.set(newData);
+            targetAttr.needsUpdate = true;
+            
+            // Reset mix
+            material.uniforms.uMix.value = 0;
+        }
+
+        /**
+         * 3. COMPUTER VISION (MEDIAPIPE HANDS)
+         */
+        function initMediaPipe() {
+            const videoElement = document.getElementById('video-input');
+            
+            const hands = new Hands({locateFile: (file) => {
+                return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+            }});
+
+            hands.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+
+            hands.onResults(onHandsResults);
+
+            const cameraUtils = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640,
+                height: 480
+            });
+            
+            cameraUtils.start()
+                .then(() => {
+                    document.getElementById('loader').style.opacity = '0';
+                    setTimeout(() => document.getElementById('loader').remove(), 500);
+                    document.getElementById('status').innerText = 'Camera Active. Use your hands!';
+                })
+                .catch(err => {
+                    document.getElementById('status').innerText = 'Camera Error: ' + err;
+                });
+        }
+
+        function onHandsResults(results) {
+            const landmarks = results.multiHandLandmarks;
+            
+            let dist = 0;
+            let tension = 0;
+            let lift = 0;
+            let swipe = 0;
+            let wave = 0;
+            let fullscreen = 0;
+
+            if (landmarks.length > 0) {
+                // 1. Calculate Tension (Are fingers curled? - Fist detection)
+                let totalOpenness = 0;
+                
+                landmarks.forEach(hand => {
+                    const wrist = hand[0];
+                    const tips = [8, 12, 16, 20]; // Index, middle, ring, pinky fingertips
+                    let tipDistSum = 0;
+                    tips.forEach(t => {
+                        const dx = hand[t].x - wrist.x;
+                        const dy = hand[t].y - wrist.y;
+                        tipDistSum += Math.sqrt(dx*dx + dy*dy);
+                    });
+                    const avgTipDist = tipDistSum / 4;
+                    
+                    // Normalize: >0.3 is open, <0.15 is fist
+                    let t = 1.0 - ((avgTipDist - 0.1) / 0.25); 
+                    t = Math.max(0, Math.min(1, t));
+                    totalOpenness += t;
+                });
+                
+                tension = totalOpenness / landmarks.length;
+
+                // 2. Calculate Expansion (Distance between two hands)
+                if (landmarks.length === 2) {
+                    const h1 = landmarks[0][9]; // Palm center
+                    const h2 = landmarks[1][9];
+                    const dx = h1.x - h2.x;
+                    const dy = h1.y - h2.y;
+                    const d = Math.sqrt(dx*dx + dy*dy);
+                    
+                    // Normalize distance
+                    dist = (d - 0.2) * 2.5; 
+                    dist = Math.max(0, Math.min(1, dist));
+
+                    // 3. Swipe Gesture (Horizontal movement)
+                    const avgX = (h1.x + h2.x) / 2;
+                    swipe = (avgX - 0.5) * 2; // -1 to 1
+
+                    // 6. Fullscreen Gesture (Both hands wide apart with fingers spread)
+                    // Check if both hands are open (fingers spread) AND far apart
+                    const hand1Tips = [8, 12, 16, 20];
+                    const hand2Tips = [8, 12, 16, 20];
+                    
+                    // Check if fingers are spread on both hands
+                    let hand1Spread = 0;
+                    let hand2Spread = 0;
+                    
+                    hand1Tips.forEach(t => {
+                        const dx = landmarks[0][t].x - landmarks[0][0].x;
+                        const dy = landmarks[0][t].y - landmarks[0][0].y;
+                        hand1Spread += Math.sqrt(dx*dx + dy*dy);
+                    });
+                    
+                    hand2Tips.forEach(t => {
+                        const dx = landmarks[1][t].x - landmarks[1][0].x;
+                        const dy = landmarks[1][t].y - landmarks[1][0].y;
+                        hand2Spread += Math.sqrt(dx*dx + dy*dy);
+                    });
+                    
+                    const avgSpread = (hand1Spread + hand2Spread) / 8;
+                    
+                    // If hands are far apart (d > 0.5) AND fingers are spread (avgSpread > 0.25)
+                    if (d > 0.5 && avgSpread > 0.25) {
+                        fullscreen = Math.min(1, (d - 0.5) * 2);
+                    }
+                }
+
+                // 4. Lift Gesture (Point Up/Down with one finger)
+                const firstHand = landmarks[0];
+                const indexTip = firstHand[8];
+                const indexBase = firstHand[5];
+                const middleTip = firstHand[12];
+                
+                // Check if index finger is extended
+                const indexExtended = Math.abs(indexTip.y - indexBase.y) > 0.1;
+                const middleNotExtended = Math.abs(middleTip.y - indexBase.y) < 0.08;
+                
+                if (indexExtended && middleNotExtended) {
+                    // Pointing gesture detected
+                    lift = (0.5 - indexTip.y) * 2; // -1 (down) to 1 (up)
+                    lift = Math.max(-1, Math.min(1, lift));
+                }
+
+                // 5. Wave Gesture (Rapid hand movement)
+                // Check velocity by comparing position changes (simplified)
+                landmarks.forEach(hand => {
+                    const palmCenter = hand[9];
+                    // If hand is in upper part and fingers spread, it's a wave
+                    const wrist = hand[0];
+                    const tips = [8, 12, 16, 20];
+                    let spread = 0;
+                    tips.forEach((t, i) => {
+                        if (i < tips.length - 1) {
+                            const dx = hand[tips[i]].x - hand[tips[i+1]].x;
+                            const dy = hand[tips[i]].y - hand[tips[i+1]].y;
+                            spread += Math.sqrt(dx*dx + dy*dy);
+                        }
+                    });
+                    
+                    // If fingers are spread wide, it's a wave
+                    if (spread > 0.15 && palmCenter.y < 0.5) {
+                        wave = Math.min(1, spread * 3);
+                    }
+                });
+            }
+
+            // Smooth Interpolation
+            const lerp = (start, end, amt) => (1 - amt) * start + amt * end;
+            handExpansion = lerp(handExpansion, dist, 0.1);
+            handTension = lerp(handTension, tension, 0.1);
+            handLift = lerp(handLift, lift, 0.15);
+            handSwipe = lerp(handSwipe, swipe, 0.12);
+            handWave = lerp(handWave, wave, 0.08);
+            handFullscreen = lerp(handFullscreen, fullscreen, 0.1);
+        }
+
+        /**
+         * 4. UI INTERACTION
+         */
+        function initUI() {
+            // Toggle Panel Button
+            const toggleBtn = document.getElementById('toggle-panel');
+            const panel = document.getElementById('ui-panel');
+            toggleBtn.addEventListener('click', () => {
+                panel.classList.toggle('visible');
+            });
+
+            // Color Picker
+            const picker = document.getElementById('color-picker');
+            picker.addEventListener('input', (e) => {
+                if(material) material.uniforms.uColor.value.set(e.target.value);
+            });
+
+            // Shape Buttons
+            const buttons = document.querySelectorAll('.shape-btn');
+            buttons.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    buttons.forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    updateShape(btn.dataset.shape);
+                });
+            });
+        }
+
+        /**
+         * 5. MAIN LOOP
+         */
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = clock.getElapsedTime();
+
+            if (material) {
+                material.uniforms.uTime.value = time;
+                
+                // Update all gesture interaction uniforms
+                material.uniforms.uExpansion.value = handExpansion;
+                material.uniforms.uTension.value = handTension;
+                material.uniforms.uLift.value = handLift;
+                material.uniforms.uSwipe.value = handSwipe;
+                material.uniforms.uWave.value = handWave;
+                material.uniforms.uFullscreen.value = handFullscreen;
+
+                // Handle Morph Transition
+                if (material.uniforms.uMix.value < 1) {
+                    material.uniforms.uMix.value += CONFIG.transitionSpeed;
+                    if(material.uniforms.uMix.value > 1) material.uniforms.uMix.value = 1;
+                }
+            }
+
+            // Gentle rotation of the whole system
+            if (particles) {
+                particles.rotation.y = time * 0.1;
+                
+                // If fireworks, rotate faster
+                if (currentShape === 'fireworks') {
+                    particles.rotation.y = time * 0.3;
+                    particles.rotation.x = time * 0.2;
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // Initialize
+        initThree();
+        initUI();
+        initMediaPipe();
+        animate();
+
+    </script>
+</body>
+</html>
